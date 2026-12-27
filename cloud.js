@@ -29,9 +29,11 @@ window.Cloud = cfg => {
     async load() { const r = await call(doc(), { cache: 'no-store', headers: { Authorization: 'Bearer ' + await bearer() } }); if (r.status === 404) return null; if (!r.ok) throw OFF; const j = await r.json(); return { s: j.fields.s.stringValue, mine: j.fields.dev.stringValue === dev, at: j.updateTime }; },
     /** 存檔；雲端在我們上次看過之後被改過就不蓋，回傳 false */
     async put(s, saved) {
-      const id = await bearer(), who = a, body = JSON.stringify({ fields: { s: { stringValue: s }, dev: { stringValue: dev }, at: { integerValue: String(Date.now()) } } });
-      const r = await call(doc() + (a.seen ? '?currentDocument.updateTime=' + encodeURIComponent(a.seen) : '?currentDocument.exists=false'), { method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + id }, body, keepalive: body.length < 60000 });
-      if (r.ok) { const j = await r.json(); if (a === who) { a.seen = j.updateTime; a.sync = saved; keep(); } return true; }
+      const id = await bearer(), who = a, base = `projects/${cfg.projectId}/databases/(default)/documents`;
+      const body = JSON.stringify({ writes: [{ update: { name: `${base}/saves/${a.uid}`, fields: { s: { stringValue: s }, dev: { stringValue: dev }, at: { integerValue: String(Date.now()) } } }, currentDocument: a.seen ? { updateTime: a.seen } : { exists: false } }] });
+      // 網址固定不變，瀏覽器才會記住這個位址可以寫；關掉網頁的瞬間不用再多問一次，來得及送出
+      const r = await call(`https://firestore.googleapis.com/v1/${base}:commit`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + id }, body, keepalive: body.length < 60000 });
+      if (r.ok) { const j = await r.json(); if (a === who) { a.seen = j.writeResults[0].updateTime; a.sync = saved; keep(); } return true; }
       const j = await r.json().catch(() => ({})); if (/FAILED_PRECONDITION|ALREADY_EXISTS|NOT_FOUND/.test(j.error && j.error.status)) return false; throw OFF;
     },
   };
