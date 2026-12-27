@@ -83,7 +83,7 @@
     acct.saw(r.at, c.saved || c.now); if (W) adopt(c); else { saved = c; startForm(); }
   }
   function adopt(w) { warm = null; $('out').hidden = true; delete $('out').dataset.t; saved = w; panel = null; actors.clear(); troops.clear(); play(w); drawPanel(true); }
-  const acctHTML = () => `<label class="f">帳號名稱<input id="acN" maxlength="12" autocomplete="username" autocapitalize="off" spellcheck="false"></label><label class="f">密碼（至少 6 個字）<input id="acP" type="password" autocomplete="current-password"></label><p id="acE" role="alert"></p><button class="go" type="button" data-do="acctGo:join">建立帳號</button><button class="go alt" type="button" data-do="acctGo:login">登入舊帳號</button><p class="sub">不用填信箱，所以忘記密碼無法找回，請記好。不要用你其他網站的密碼。</p>`;
+  const acctHTML = () => `<label class="f">帳號名稱<input id="acN" maxlength="12" autocomplete="username" autocapitalize="off" spellcheck="false"></label><label class="f">密碼（新帳號至少 8 個字）<input id="acP" type="password" autocomplete="current-password"></label><p id="acE" role="alert"></p><button class="go" type="button" data-do="acctGo:join">建立帳號</button><button class="go alt" type="button" data-do="acctGo:login">登入舊帳號</button><div class="safe"><b>帳號安全說明</b><p>密碼由 Google 的 Firebase Authentication 驗證與保管，以加密連線傳送，並經不可逆的雜湊處理後儲存。遊戲開發者無法查看你的密碼。</p><p>本遊戲不蒐集信箱、電話或真實姓名，因此忘記密碼時無法找回，請妥善保存，並避免與其他網站共用密碼。</p></div>`;
   const forkHTML = () => `<div class="eff"><span><b>雲端的進度</b><br>${gist(fork.w)}<br>${lastPlay(fork.w)}</span></div><button class="go" type="button" data-do="takeSave:cloud">用雲端的</button><div class="eff"><span><b>這台裝置的進度</b><br>${gist(mineNow())}<br>${lastPlay(mineNow())}</span></div><button class="go alt" type="button" data-do="takeSave:here">用這台的</button><p class="sub">沒選的那一份會被取代，無法復原。</p>`;
   const lastPlay = w => { const d = Date.now() - (w.saved || w.now); return `最後遊玩：${d < 9e4 ? '剛剛' : ago(d)}`; };
   const skyState = () => fork ? '有兩份進度，請選一份' : skyBad ? '暫時連不上，先存在這台裝置' : acct.sync ? `上次存到雲端：${Date.now() - acct.sync < 90000 ? '剛剛' : ago(Date.now() - acct.sync) }` : '正在存到雲端';
@@ -698,7 +698,7 @@
     },
     async pushNow() { await pushing; save(); const at = W.saved; pushAt = 0; await push(); toast(fork ? '' : acct.sync >= at ? '已存到雲端' : '連不上雲端，請稍後再試'); redraw(); },
     async acctGo(how) {
-      const n = E.cleanName($('acN').value), p = $('acP').value, say = m => { const e = $('acE'); if (e) e.textContent = m; }; if (acctBusy) return; if (!n) return say('請輸入帳號名稱'); if (p.length < 6) return say('密碼至少要 6 個字');
+      const n = E.cleanName($('acN').value), p = $('acP').value, say = m => { const e = $('acE'); if (e) e.textContent = m; }; if (acctBusy) return; if (!n) return say('請輸入帳號名稱'); if (how === 'join') { if (p.length < 8) return say('新密碼至少要 8 個字'); const q = p.toLowerCase(); if (/^(.)\1+$/.test(q) || '01234567890123456789 98765432109876543210 abcdefghijklmnopqrstuvwxyz qwertyuiopasdfghjklzxcvbnm'.includes(q) || /^(password|passw0rd|qwerty|asdf|abc|iloveyou|a)\d{0,8}$/.test(q) || q === n.toLowerCase()) return say('這組密碼太容易被猜中，請換一組'); } else if (p.length < 6) return say('密碼至少要 6 個字');
       acctBusy = true; say('連線中'); let ok = false; try { await acct[how](n, p); ok = true; if (how === 'login') await meet(true, true); } catch (m) { if (ok) acct.out(); ok = false; say(typeof m === 'string' ? m : '連不上雲端，請稍後再試'); } finally { acctBusy = false; }
       if (!ok || fork) return; if (!W) return startForm(); if (panel && panel.t === 'acct') { toast(how === 'join' ? '帳號建好了，進度會自動保存' : '登入成功'); await DO.pushNow(); }
     },
