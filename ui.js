@@ -51,7 +51,7 @@
     if (cloud && cloudRead && !cloudBusy && (toCloud || Date.now() - lastSave > 60000)) { lastSave = Date.now(); cloudBusy = true; cloud.set({ at: W.now, s }).catch(() => {}).finally(() => { cloudBusy = false; }); }
   }
   /** 下指令後稍等再存，畫面先反應；離開頁面時一定存 */
-  function saveSoon() { clearTimeout(saveSoon.t); saveSoon.t = setTimeout(save, 250); }
+  function saveSoon() { touched = true; clearTimeout(saveSoon.t); saveSoon.t = setTimeout(save, 250); }
   const parse = s => { try { const w = JSON.parse(s); if (!w || !w.p || !w.p.me) return null; if (w.ver === 1) { const n = E.migrate(w, Date.now()); n.moved = 1; return n; } return w.ver === 2 ? E.rename(w) : null; } catch { return null; } };
   /* 存檔壓縮成一串文字，雲端存檔用。XE1 有壓縮，XE0 是舊瀏覽器沒有壓縮功能時用的 */
   const pipe = async (bytes, by) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(by)).arrayBuffer());
@@ -66,11 +66,11 @@
     if (!w) throw '雲端的進度讀不出來，請稍後再試'; return w;
   }
   const gist = w => { const p = w.p.me, v = w.v[p.v]; return `${esc(v.name)}，${E.AGES[v.age]}，第 ${Math.floor((w.now - p.born) / 864e5) + 1} 天，王旗 ${Object.keys(p.flags || {}).length} 面`; };
-  /* 雲端存檔（只有獨立網站有）：登入後每兩分鐘與離開時存一次。換裝置玩過時不直接蓋掉，請玩家選 */
-  const acct = !online && window.CLOUD && window.Cloud ? window.Cloud(window.CLOUD) : null; let fork = null, pushAt = 0, pushing = null, skyBad = false, acctBusy = false, skyRead = false; // fork：兩份進度不同，等玩家選
+  /* 雲端存檔（只有獨立網站有）：一定要有帳號才能玩。玩家做了動作就在 10 秒內存，沒動作時兩分鐘存一次（免費方案每天只能寫 2 萬次），離開時也存。換裝置玩過時不直接蓋掉，請玩家選 */
+  const acct = !online && window.CLOUD && window.Cloud ? window.Cloud(window.CLOUD) : null; let fork = null, pushAt = 0, pushing = null, skyBad = false, acctBusy = false, skyRead = false, touched = false, bad = 0; // touched：上次存雲端之後玩家做過動作；bad：連續存失敗幾次；fork：兩份進度不同，等玩家選
   const redraw = () => { if (panel && (panel.t === 'acct' || panel.t === 'fork' || panel.t === 'setup')) drawPanel(true); };
   const mineNow = () => W || saved, dirty = () => { const w = mineNow(); return !!w && (w.saved || w.now) - acct.sync > 120000; };
-  function push() { if (!acct || !acct.name || fork || !W || acctBusy || skyRead) return; return pushing ||= (async () => { pushAt = Date.now(); try { const at = W.saved, ok = await acct.put(await pack(W), at); skyBad = false; if (!ok) { await meet(true); pushAt = Date.now() - 110000; } } catch { skyBad = true; pushAt = Date.now() - 80000; } finally { pushing = null; } })(); }
+  function push() { if (!acct || !acct.name || fork || !W || acctBusy || skyRead) return; return pushing ||= (async () => { pushAt = Date.now(); touched = false; try { const at = W.saved, ok = await acct.put(await pack(W), at); skyBad = false; bad = 0; if (!ok) { await meet(true); touched = true; } } catch { skyBad = touched = true; bad++; } finally { pushing = null; } })(); }
   /** 讀雲端進度，決定用哪一份。changed：這台裝置有還沒存上去的進度；asked：剛登入，兩份都在就一定要問 */
   async function meet(changed, asked) {
     const r = await acct.load(); skyBad = false; if (!r) { acct.saw(null, 0); return; } const w = mineNow();
@@ -84,9 +84,14 @@
   const lastPlay = w => { const d = Date.now() - (w.saved || w.now); return `最後遊玩：${d < 9e4 ? '剛剛' : ago(d)}`; };
   const skyState = () => fork ? '有兩份進度，請選一份' : skyBad ? '暫時連不上，先存在這台裝置' : acct.sync ? `上次存到雲端：${Date.now() - acct.sync < 90000 ? '剛剛' : ago(Date.now() - acct.sync) }` : '正在存到雲端';
   const ago = ms => ms < 36e5 ? `${Math.round(ms / 6e4)} 分鐘前` : ms < 864e5 ? `${Math.round(ms / 36e5)} 小時前` : `${Math.round(ms / 864e5)} 天前`;
-  function acctForm() { const f = $('join'); f.innerHTML = acctHTML() + '<button class="link" type="button" data-do="unpaste">返回</button>'; f.onsubmit = e => { e.preventDefault(); DO.acctGo('login'); }; }
-  if (acct) { setInterval(() => { if (W && !document.hidden && Date.now() - pushAt > 120000) push(); }, 10000);
+  function acctForm() { const f = $('join'); f.innerHTML = '<p>先建立帳號，進度才不會消失。</p>' + acctHTML(); f.onsubmit = e => { e.preventDefault(); DO.acctGo('login'); }; }
+  if (acct) { setInterval(() => { if (W && !document.hidden && Date.now() - pushAt >= (bad ? Math.min(bad * 30000, 300000) : touched ? 9000 : 120000)) push(); }, 1000);
     let hid = 0; document.addEventListener('visibilitychange', async () => { if (document.hidden) { hid = Date.now(); return; } if (!acct.name || fork || skyRead || Date.now() - hid < 30000) return; const d = dirty(); skyRead = true; try { await pushing; await meet(d); } catch { skyBad = true; } finally { skyRead = false; } }); }
+  /* 新版檢查（只有獨立網站有 window.BUILD）：切回遊戲時直接換新版，正在玩時只放一顆按鈕。上線滿 12 分鐘才換，避開主機的快取，不會新舊檔混用 */
+  let newer = ''; const lately = () => { try { return sessionStorage.getItem('xe-build'); } catch { return newer; } };
+  async function fresher() { try { const j = await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json(); newer = j.v !== window.BUILD && Date.now() - j.at > 720000 && lately() !== j.v ? j.v : ''; } catch { /* 沒網路就下次再查 */ } }
+  async function renew() { if (!newer) return; if (W) { save(); if (acct && acct.name && !fork) await Promise.race([push(), new Promise(r => setTimeout(r, 4000))]); save(); } try { sessionStorage.setItem('xe-build', newer); } catch { return; } location.reload(); }
+  if (window.BUILD) { let away = 0; setInterval(() => { if (!document.hidden) fresher(); }, 300000); document.addEventListener('visibilitychange', async () => { if (document.hidden) { away = Date.now(); return; } if (Date.now() - away < 30000) return; await fresher(); if (newer) renew(); }); }
   function play(w) {
     W = w; age = 0; lastBoom = -1; heard = new Set(); const t = clockNow(), away = t - W.now > 600000 ? W.now : 0;
     E.tick(W, t); begin(E.view(W, 'me')); if (away) { const hit = V.rep.filter(r => r.type === 'def' && r.t > away); toast(hit.length ? `離線期間被攻擊 ${hit.length} 次，守住 ${hit.filter(r => r.win).length} 次${V.rep.some(r => r.fly && r.t > away) ? '，主堡耐久歸零，城鎮已飛到新位置' : ''}` : '離線期間村莊平安'); } if (W.nuked) { delete W.nuked; toast('新增核武時代：蓋好核能研究所就能從現代時代升級，中圈也多了鈾礦營地'); } if (W.brisk) { delete W.brisk; delete W.sooner; toast('遊戲速度變成 2 倍：所有時間減半，你的進度保留'); } if (W.sooner) { delete W.sooner; toast(`開放日提前：中圈第 ${E.openDay(1)} 天，正中央第 ${E.openDay(0)} 天。這次不會淘汰你`); } if (W.redrawn) { delete W.redrawn; toast(`地圖變大並重新分區：外圈先開放，第 ${E.openDay(1)} 天前 30 名晉級中圈，第 ${E.openDay(0)} 天前 10 名進正中央`); } if (W.unwalled) { toast(`城牆已取消：拆掉 ${W.unwalled} 段，資源全數退回`); delete W.unwalled; } if (W.gifted) { delete W.gifted; toast('補發時代升級獎勵，明細在戰報'); } if (W.shrunk) { delete W.shrunk; toast('數值已縮小：資源、費用與戰力一起換算好了'); } if (W.widened) { delete W.widened; toast('城鎮變大了：四周多出空地與資源，原有建築都在中央'); } if (W.joined) { toast(`多了 ${W.joined} 個電腦村莊，地圖也放大了，所有村莊的位置重新安排${W.ninth ? '，新增第九位領主' : ''}`); delete W.joined; delete W.ninth; } if (W.hurried) { delete W.hurried; toast('整局變短了：建造、研究、行軍與採集都變快，你的進度保留'); } if (W.slowed) { delete W.slowed; show({ t: 'goal' }); toast('新增九位領主與王座之戰'); } if (W.moved) { delete W.moved; toast('城鎮已改版：資源、部隊與村民都帶過來了'); } save();
@@ -104,16 +109,17 @@
     }; turn(1);
   }
   let saved = null;
-  const signRow = () => !acct ? '' : acct.name ? `<p class="sub">帳號：${esc(acct.name)}</p>` : '<button class="link" type="button" data-do="acctStart">登入帳號</button>';
+  const signRow = () => !acct ? '' : acct.name ? `<p class="sub">帳號：${esc(acct.name)}</p>` : '';
   function startForm() {
     const f = $('join'); if (fork) { f.innerHTML = '<p>這個帳號在別的地方也有進度，要用哪一份？</p>' + forkHTML(); f.onsubmit = e => e.preventDefault(); return; }
+    if (acct && !acct.name) return acctForm();
     if (online) {
       $('lead').textContent = '和其他玩家在同一張地圖上經營、結怨、開戰。';
       f.innerHTML = `<label class="f">村名（登入帳號）<input id="nm" maxlength="12" autocomplete="username" required></label><label class="f">密碼（至少 6 字）<input id="pw" type="password" minlength="6" autocomplete="current-password" required></label><button class="go" name="do" value="register">建立新村莊</button><button class="link" name="do" value="login">我已經有村莊，登入</button>`;
       f.onsubmit = async e => { e.preventDefault(); const how = e.submitter ? e.submitter.value : 'login'; $('err').textContent = ''; try { const r = await api(how, { name: $('nm').value, pass: $('pw').value }); if (!r.ok) { $('err').textContent = r.msg; return; } token = r.token; store.set('cheyang-token', token); begin(r.view); } catch { $('err').textContent = '連不上伺服器，請稍後再試。'; } };
     } else {
       f.innerHTML = saved ? `<button class="go" name="do" value="go">繼續：${esc(saved.p.me.name)}</button><button class="link" name="do" value="new" type="button" data-do="fresh">重新開始</button>` + signRow()
-        : `<label class="f">你的村名<input id="nm" maxlength="12" value="灰石村" autocomplete="off"></label><button class="go" value="new">開始建村</button>` + signRow();
+        : `<label class="f">你的村名<input id="nm" maxlength="12" value="${esc(acct && acct.name || '灰石村')}" autocomplete="off"></label><button class="go" value="new">開始建村</button>` + signRow();
       f.onsubmit = e => { e.preventDefault(); if (saved) return play(saved); const w = E.create({ seed: Math.floor(Math.random() * 1e6), now: Date.now(), speed: E.PACE }); E.join(w, 'me', E.cleanName($('nm').value) || '灰石村'); play(w); save(true); };
     }
   }
@@ -534,7 +540,7 @@
       }).join('') || '<p class="sub">還沒有戰報。</p>');
     },
     club: () => clubHTML(),
-    acct: () => acct.name ? `<h2>雲端存檔</h2><div class="eff"><span><b>帳號：${esc(acct.name)}</b><br>${skyState()}</span></div><p class="sub">遊玩時每兩分鐘存一次，離開時也會存。換手機或瀏覽器，登入同一個帳號就能接著玩。</p>${fork ? '<button class="go" data-do="forked">選擇進度</button>' : '<button class="go" data-do="pushNow">現在就存</button>'}<button class="link" data-do="acctOut">登出</button>` : `<h2>保存進度</h2><p>登入後會自動存到雲端，關掉網頁或換手機都能接著玩。</p>${acctHTML()}`,
+    acct: () => acct.name ? `<h2>雲端存檔</h2><div class="eff"><span><b>帳號：${esc(acct.name)}</b><br>${skyState()}</span></div><p class="sub">有動作時 10 秒內就會存，離開時也會存。換手機或瀏覽器，登入同一個帳號就能接著玩。</p>${fork ? '<button class="go" data-do="forked">選擇進度</button>' : '<button class="go" data-do="pushNow">現在就存</button>'}<button class="link" data-do="acctOut">登出</button>` : `<h2>保存進度</h2><p>登入後會自動存到雲端，關掉網頁或換手機都能接著玩。</p>${acctHTML()}`,
     fork: () => fork ? `<h2>選擇進度</h2><p>這個帳號在別的地方也有進度，要用哪一份？</p>${forkHTML()}` : null,
     fresh: () => `<h2>確定要重新開始？</h2><div class="eff"><span><b>警告：刪除後無法復原。</b>${esc(V.v.name)}的城鎮、部隊、研究和 ${V.goal.flags} 面王旗都會消失，並從第 1 天重來。</span></div><button class="go alt" data-do="setup">取消，繼續玩</button><p style="margin:14px 0 0"><button class="go" data-do="wipe">刪除並重新開始</button></p>`,
     full: () => `<h2>全螢幕</h2><h3>iPhone</h3><p class="sub">iPhone 不開放網頁自己變成全螢幕。把遊戲加到主畫面，從圖示打開就沒有網址列。</p><ol class="steps"><li>用 Safari 打開這個遊戲的網址</li><li>按「分享」，選「加入主畫面」</li><li>「以網頁 App 打開」保持開啟，再按「加入」</li></ol><p class="sub">要離開時，像一般 App 一樣往上滑就好。圖示和 Safari 的進度分開存，建議一開始就從圖示玩。</p><h3>Android</h3><p class="sub">用 Chrome 打開網址，直接按這顆全螢幕按鈕就可以，再按一次離開。</p>`,
@@ -639,7 +645,7 @@
     const rain = V.nukes.filter(n => n.foe).sort((a, b) => a.end - b.end); $('danger').hidden = !inc.length && !rain.length; $('danger').classList.toggle('hot', !!rain.length); put('alert', rain.length ? `<button data-do="open:center">核彈來襲 ${left(rain[0].end)}</button>` : inc.length ? `<button data-do="tab:cars">${inc[0].wave ? `王座圍攻第 ${inc[0].wave} 波` : inc[0].host ? '領主征討' : '敵軍來襲'} ${left(inc[0].end)}${inc.length > 1 ? `（共 ${inc.length} 隊）` : ''}</button>` : '');
     const up = V.v.b[0].q.find(q => q.t === 'age');
     $('res').classList.toggle('k', V.cap >= 1000); put('pop', `人口 <b>${V.pop}/${V.popCap}</b>`); $('pop').classList.toggle('full', V.pop >= V.popCap); rise(up);
-    const q = V.goal; put('flag', q.won ? '稱霸天下' : q.hold ? `王座 ${left(q.hold.end)}` : q.trek ? `遷村 ${left(q.trek.end)}` : crownReady() ? '爭霸王旗' : `王旗 ${q.flags}/${q.of}`); $('flag').classList.toggle('full', crownReady()); put('jobs', (V.hp < E.KEEP ? `<div class="line"><button class="burn" data-do="open:center">主堡耐久 ${V.hp}，去修復</button></div>` : '') + (acct && (fork || !acct.name && Date.now() - born > 180000) ? `<div class="line"><button class="warn" data-do="${fork ? 'forked' : 'acct'}">${fork ? '選擇進度' : '進度未保存'}</button></div>` : '') + (V.v.rad > now() ? `<div class="line"><button data-do="rad">輻射 ${left(V.v.rad)}</button></div>` : '') + cues() + (V.crew.idle ? `<div class="line"><button class="warn" data-do="idle">待指派 ${V.crew.idle}</button></div>` : '') + (scene === 'map' ? trips() : (lazy ? `<div class="line"><button class="warn" data-do="tech">${work.length ? '研究還可加一項' : '研究閒置'}</button></div>` : '') + work.map(({ b, q }) => `<button data-do="see:${b.i}">${jobName(q)} ${left(doneAt(b, q))}</button>`).join('') + (E.waiting(V.v).length ? `<button data-do="tech">下一個 ${E.TECH[V.v.tq[0]].name}${V.v.tq.length > 1 ? `，共 ${V.v.tq.length} 項` : ''}</button>` : '')) + (V.prot ? `<button data-do="prot">保護中 ${left(V.prot)}</button>` : ''));
+    const q = V.goal; put('flag', q.won ? '稱霸天下' : q.hold ? `王座 ${left(q.hold.end)}` : q.trek ? `遷村 ${left(q.trek.end)}` : crownReady() ? '爭霸王旗' : `王旗 ${q.flags}/${q.of}`); $('flag').classList.toggle('full', crownReady()); put('jobs', (newer ? '<div class="line"><button class="warn" data-do="renew">有新版，點我更新</button></div>' : '') + (V.hp < E.KEEP ? `<div class="line"><button class="burn" data-do="open:center">主堡耐久 ${V.hp}，去修復</button></div>` : '') + (acct && (fork || !acct.name) ? `<div class="line"><button class="warn" data-do="${fork ? 'forked' : 'acct'}">${fork ? '選擇進度' : '進度未保存'}</button></div>` : '') + (V.v.rad > now() ? `<div class="line"><button data-do="rad">輻射 ${left(V.v.rad)}</button></div>` : '') + cues() + (V.crew.idle ? `<div class="line"><button class="warn" data-do="idle">待指派 ${V.crew.idle}</button></div>` : '') + (scene === 'map' ? trips() : (lazy ? `<div class="line"><button class="warn" data-do="tech">${work.length ? '研究還可加一項' : '研究閒置'}</button></div>` : '') + work.map(({ b, q }) => `<button data-do="see:${b.i}">${jobName(q)} ${left(doneAt(b, q))}</button>`).join('') + (E.waiting(V.v).length ? `<button data-do="tech">下一個 ${E.TECH[V.v.tq[0]].name}${V.v.tq.length > 1 ? `，共 ${V.v.tq.length} 項` : ''}</button>` : '')) + (V.prot ? `<button data-do="prot">保護中 ${left(V.prot)}</button>` : ''));
     if (V.quest) { put('quest', `<b>${V.quest.done ? '領獎' : `新手任務 ${V.quest.n}/${V.quest.of}`}</b>${V.quest.text}`); $('quest').classList.toggle('done', V.quest.done); }
     if (place && place.move && !V.v.b.some(b => b.i === place.move)) place = null; if (place) checkPlace(); nav(); drawPanel(); ticker();
   }
@@ -682,7 +688,10 @@
     arm() { panel.arm = target; drawPanel(); }, disarm() { panel.arm = null; drawPanel(); }, async launch() { if (!await send({ type: 'nuke', to: target, sure: 1 })) return; show(null); }, async strike(id) { if (await send({ type: 'nuke', at: +id === +id ? +id : id })) scene = 'map'; },
     turn(id) { const g = picked(); panel.sure = id; drawPanel(); for (const u in g) if ($('sd-' + u)) $('sd-' + u).value = g[u]; estimate(); }, spare() { panel.sure = null; drawPanel(); },
     async join(q) { if (await send({ type: 'join', no: q === 'no' ? 1 : 0 }) && q !== 'no') show({ t: 'club' }); else drawPanel(); }, quit(q) { panel.quit = q !== 'no'; drawPanel(); }, async quitClub() { await send({ type: 'quit' }); if (panel) panel.quit = false; drawPanel(); },
-    acct: () => show({ t: 'acct' }), acctStart: () => acctForm(), forked: () => show({ t: 'fork' }), acctOut() { acct.out(); fork = null; drawPanel(true); toast('已登出，進度還留在這台裝置'); },
+    renew, acct: () => show({ t: 'acct' }), forked: () => show({ t: 'fork' }), async acctOut() { // 確定存好才登出，並清掉這台的進度，下一個人不會接到別人的村莊
+      if (!fork) { await DO.pushNow(); if (fork) return; if (acct.sync < W.saved) return toast('還沒存到雲端，連上網路後再登出'); } else return toast('請先選擇要用哪一份進度');
+      acct.out(); W = null; try { localStorage.removeItem(KEY); } catch { /* 本來就沒存 */ } location.reload();
+    },
     async pushNow() { await pushing; save(); const at = W.saved; pushAt = 0; await push(); toast(fork ? '' : acct.sync >= at ? '已存到雲端' : '連不上雲端，請稍後再試'); redraw(); },
     async acctGo(how) {
       const n = E.cleanName($('acN').value), p = $('acP').value, say = m => { const e = $('acE'); if (e) e.textContent = m; }; if (acctBusy) return; if (!n) return say('請輸入帳號名稱'); if (p.length < 6) return say('密碼至少要 6 個字');
@@ -690,7 +699,6 @@
       if (!ok || fork) return; if (!W) return startForm(); if (panel && panel.t === 'acct') { toast(how === 'join' ? '帳號建好了，進度會自動保存' : '登入成功'); await DO.pushNow(); }
     },
     async takeSave(which) { const f = fork; if (!f) return; fork = null; if (which === 'cloud') { acct.saw(f.at, f.w.saved || f.w.now); adopt(f.w); toast('已換成雲端的進度'); return; } acct.saw(f.at, 0); if (!W) play(saved); show(null); await DO.pushNow(); },
-    unpaste: () => startForm(),
     cut() { show({ t: 'report', box: 'rank', by: 'cut' }); }, calmdown() { $('siren').hidden = true; }, flee() { $('siren').hidden = true; DO.open('center'); $('body').querySelector('[data-do="fly"]')?.scrollIntoView({ block: 'center' }); },
     async send() { document.activeElement?.blur(); if (await send({ type: 'send', to: target, kind, units: picked(), sure: panel && panel.sure === target ? 1 : 0 })) show(null); },
     quest() {
@@ -1108,7 +1116,7 @@
      DEV_OPEN 為 true 時人人可用（朋友測試期），改成 false 就只有試玩頁的擁有者看得到；W.off 要留著，快轉過的存檔時間才接得上 */
   if (!online) {
     const DEV_OPEN = true; let rate = 1, last = Date.now(), agreed = false; const label = () => put('dev', rate > 1 ? `加速 ×${rate}` : '加速');
-    const step = () => { E.tick(W, clockNow()); setView(E.view(W, 'me')); };
+    const step = () => { touched = true; E.tick(W, clockNow()); setView(E.view(W, 'me')); };
     PANEL.dev = () => !agreed ? `<h2>測試用加速</h2><p class="sub">這是給測試用的功能，可以快轉時間、補滿資源。使用後會破壞遊戲體驗，已經快轉的進度也不能還原。</p><p class="sub">想正常玩的話，請不要使用。</p><button class="go" data-do="close">不使用，繼續玩</button><button class="link" data-do="devAgree">我知道會破壞體驗，仍要使用</button>` : `<h2>測試用加速</h2><p class="sub">提醒：使用會破壞遊戲體驗，進度不能還原。</p><h3>遊戲速度</h3><div class="seg">${[1, 20, 60, 600].map(n => `<button class="${rate === n ? 'on' : ''}" data-do="devRate:${n}">×${n}</button>`).join('')}</div><h3>快轉</h3><div class="seg">${[[60, '1 小時'], [480, '8 小時'], [1440, '1 天'], [10080, '7 天']].map(([n, t]) => `<button data-do="devSkip:${n}">${t}</button>`).join('')}</div><h3>直接給</h3><div class="two"><button class="go" data-do="devFill">資源補滿</button><button class="go alt" data-do="devDone">完成所有進行中</button></div><button class="link" data-do="devFlags">集滿九面王旗並完成所有研究</button><p class="sub top">「完成所有進行中」包含施工、訓練、研究、升級時代與行軍。加速時電腦村莊也會跟著變快。重新整理後速度回到 ×1。</p>`;
     Object.assign(DO, {
       dev: () => show(panel && panel.t === 'dev' ? null : { t: 'dev' }),
