@@ -53,23 +53,19 @@
   /** 下指令後稍等再存，畫面先反應；離開頁面時一定存 */
   function saveSoon() { clearTimeout(saveSoon.t); saveSoon.t = setTimeout(save, 250); }
   const parse = s => { try { const w = JSON.parse(s); if (!w || !w.p || !w.p.me) return null; if (w.ver === 1) { const n = E.migrate(w, Date.now()); n.moved = 1; return n; } return w.ver === 2 ? E.rename(w) : null; } catch { return null; } };
-  /* 備份碼：整份存檔壓縮成一串文字，貼到別的瀏覽器或手機就能接著玩。XE1 有壓縮，XE0 是舊瀏覽器沒有壓縮功能時用的 */
+  /* 存檔壓縮成一串文字，雲端存檔用。XE1 有壓縮，XE0 是舊瀏覽器沒有壓縮功能時用的 */
   const pipe = async (bytes, by) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(by)).arrayBuffer());
   async function pack(w) {
     let b = new TextEncoder().encode(JSON.stringify(w)), v = 'XE0.'; if (window.CompressionStream) { b = await pipe(b, new CompressionStream('gzip')); v = 'XE1.'; }
     let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return v + btoa(s) + '.' + b.length; // 最後是長度，複製不完整時看得出來
   }
-  /** 讀備份碼；讀不出來就丟出給玩家看的原因。標籤符號一律去掉，別人給的碼不能夾帶網頁內容 */
+  /** 讀回壓縮的存檔；讀不出來就丟出給玩家看的原因。標籤符號一律去掉 */
   async function unpack(code) {
-    const m = String(code).replace(/\s+/g, '').match(/XE([01])\.([A-Za-z0-9+/=]+)(?:\.(\d+))?/); if (!m) throw '這不是備份碼，請整串重新複製'; if (!m[3]) throw '備份碼不完整，後面被截斷了';
-    let w = null; try { let b = Uint8Array.from(atob(m[2]), c => c.charCodeAt(0)); if (b.length !== +m[3]) throw 0; if (m[1] === '1') { if (!window.DecompressionStream) throw 1; b = await pipe(b, new DecompressionStream('gzip')); } w = JSON.parse(new TextDecoder().decode(b), (k, v) => typeof v === 'string' ? v.replace(/[<>]/g, '') : v); w = parse(JSON.stringify(w)); if (w) E.view(JSON.parse(JSON.stringify(w)), 'me'); } catch (e) { throw e === 1 ? '這個瀏覽器太舊，請更新後再試' : '備份碼不完整或有誤，請整串重新複製'; }
-    if (!w) throw '備份碼不完整或有誤，請整串重新複製'; return w;
+    const m = String(code).replace(/\s+/g, '').match(/XE([01])\.([A-Za-z0-9+/=]+)(?:\.(\d+))?/); if (!m) throw '雲端的進度讀不出來，請稍後再試'; if (!m[3]) throw '雲端的進度讀不出來，請稍後再試';
+    let w = null; try { let b = Uint8Array.from(atob(m[2]), c => c.charCodeAt(0)); if (b.length !== +m[3]) throw 0; if (m[1] === '1') { if (!window.DecompressionStream) throw 1; b = await pipe(b, new DecompressionStream('gzip')); } w = JSON.parse(new TextDecoder().decode(b), (k, v) => typeof v === 'string' ? v.replace(/[<>]/g, '') : v); w = parse(JSON.stringify(w)); if (w) E.view(JSON.parse(JSON.stringify(w)), 'me'); } catch (e) { throw e === 1 ? '這個瀏覽器太舊，請更新後再試' : '雲端的進度讀不出來，請稍後再試'; }
+    if (!w) throw '雲端的進度讀不出來，請稍後再試'; return w;
   }
   const gist = w => { const p = w.p.me, v = w.v[p.v]; return `${esc(v.name)}，${E.AGES[v.age]}，第 ${Math.floor((w.now - p.born) / 864e5) + 1} 天，王旗 ${Object.keys(p.flags || {}).length} 面`; };
-  /** 從備份的那一刻接著玩，中間的時間不算，不會一恢復就被搶或淘汰 */
-  function restore(w) { w.off = w.now - Date.now(); w.seen = 0; $('out').hidden = true; delete $('out').dataset.t; saved = w; panel = null; actors.clear(); troops.clear(); play(w); save(true); toast('進度恢復了'); }
-  let code = '', back = null; // back：已讀好、等玩家確認的備份
-  async function ready() { code = ''; back = null; save(true); code = await pack(W).catch(() => ''); if (panel && panel.t === 'backup') drawPanel(true); }
   /* 雲端存檔（只有獨立網站有）：登入後每兩分鐘與離開時存一次。換裝置玩過時不直接蓋掉，請玩家選 */
   const acct = !online && window.CLOUD && window.Cloud ? window.Cloud(window.CLOUD) : null; let fork = null, pushAt = 0, pushing = null, skyBad = false, acctBusy = false, skyRead = false; // fork：兩份進度不同，等玩家選
   const redraw = () => { if (panel && (panel.t === 'acct' || panel.t === 'fork' || panel.t === 'setup')) drawPanel(true); };
@@ -108,13 +104,7 @@
     }; turn(1);
   }
   let saved = null;
-  const PASTE = '<button class="link" type="button" data-do="paste">我有備份碼</button>';
   const signRow = () => !acct ? '' : acct.name ? `<p class="sub">帳號：${esc(acct.name)}</p>` : '<button class="link" type="button" data-do="acctStart">登入帳號</button>';
-  /** 首頁貼備份碼 */
-  function pasteForm() {
-    const f = $('join'); f.innerHTML = `<label class="f">貼上備份碼<input id="bk" autocomplete="off" autocapitalize="off" spellcheck="false"></label><button class="go">恢復進度</button><button class="link" type="button" data-do="unpaste">返回</button><p id="bkE" role="alert"></p>`;
-    let sure = ''; f.onsubmit = async e => { e.preventDefault(); try { const x = $('bk').value, w = await unpack(x); if (saved && sure !== x) { sure = x; $('bkE').innerHTML = `讀到：${gist(w)}。會取代這裡的進度：${gist(saved)}。確定的話再按一次。`; return; } restore(w); } catch (m) { $('bkE').textContent = typeof m === 'string' ? m : '恢復失敗，請再試一次'; } }; $('bk').focus();
-  }
   function startForm() {
     const f = $('join'); if (fork) { f.innerHTML = '<p>這個帳號在別的地方也有進度，要用哪一份？</p>' + forkHTML(); f.onsubmit = e => e.preventDefault(); return; }
     if (online) {
@@ -122,8 +112,8 @@
       f.innerHTML = `<label class="f">村名（登入帳號）<input id="nm" maxlength="12" autocomplete="username" required></label><label class="f">密碼（至少 6 字）<input id="pw" type="password" minlength="6" autocomplete="current-password" required></label><button class="go" name="do" value="register">建立新村莊</button><button class="link" name="do" value="login">我已經有村莊，登入</button>`;
       f.onsubmit = async e => { e.preventDefault(); const how = e.submitter ? e.submitter.value : 'login'; $('err').textContent = ''; try { const r = await api(how, { name: $('nm').value, pass: $('pw').value }); if (!r.ok) { $('err').textContent = r.msg; return; } token = r.token; store.set('cheyang-token', token); begin(r.view); } catch { $('err').textContent = '連不上伺服器，請稍後再試。'; } };
     } else {
-      f.innerHTML = saved ? `<button class="go" name="do" value="go">繼續：${esc(saved.p.me.name)}</button><button class="link" name="do" value="new" type="button" data-do="fresh">重新開始</button>` + signRow() + PASTE
-        : `<label class="f">你的村名<input id="nm" maxlength="12" value="灰石村" autocomplete="off"></label><button class="go" value="new">開始建村</button>` + signRow() + PASTE;
+      f.innerHTML = saved ? `<button class="go" name="do" value="go">繼續：${esc(saved.p.me.name)}</button><button class="link" name="do" value="new" type="button" data-do="fresh">重新開始</button>` + signRow()
+        : `<label class="f">你的村名<input id="nm" maxlength="12" value="灰石村" autocomplete="off"></label><button class="go" value="new">開始建村</button>` + signRow();
       f.onsubmit = e => { e.preventDefault(); if (saved) return play(saved); const w = E.create({ seed: Math.floor(Math.random() * 1e6), now: Date.now(), speed: E.PACE }); E.join(w, 'me', E.cleanName($('nm').value) || '灰石村'); play(w); save(true); };
     }
   }
@@ -546,11 +536,9 @@
     club: () => clubHTML(),
     acct: () => acct.name ? `<h2>雲端存檔</h2><div class="eff"><span><b>帳號：${esc(acct.name)}</b><br>${skyState()}</span></div><p class="sub">遊玩時每兩分鐘存一次，離開時也會存。換手機或瀏覽器，登入同一個帳號就能接著玩。</p>${fork ? '<button class="go" data-do="forked">選擇進度</button>' : '<button class="go" data-do="pushNow">現在就存</button>'}<button class="link" data-do="acctOut">登出</button>` : `<h2>保存進度</h2><p>登入後會自動存到雲端，關掉網頁或換手機都能接著玩。</p>${acctHTML()}`,
     fork: () => fork ? `<h2>選擇進度</h2><p>這個帳號在別的地方也有進度，要用哪一份？</p>${forkHTML()}` : null,
-    backup: () => `<h2>備份進度</h2><h3>帶走這份進度</h3><p class="sub">按下面的按鈕，再到備忘錄貼上存起來。備份只記得這一刻，之後玩的要重新複製。</p><button class="go" data-do="copyCode" ${code ? '' : 'disabled'}>${code ? '複製備份碼' : '準備中'}</button>${code ? `<p class="sub">共 ${code.length} 字，要整串一起貼，少一個字就不能用。LINE 可能會截斷，建議用備忘錄。</p>` : ''}
-      <h3>恢復進度</h3>${back ? `<div class="eff"><span><b>讀到的備份</b><br>${gist(back)}</span></div><p class="sub">會取代現在的進度：${gist(W)}。</p><button class="go" data-do="useCode">用這份取代</button><button class="link" data-do="dropCode">取消</button>` : `<label class="f">貼上備份碼<input id="bk" autocomplete="off" autocapitalize="off" spellcheck="false"></label><button class="go alt" data-do="readCode">讀取備份碼</button><p class="sub">恢復後從備份的那一刻接著玩，中間的時間不算。</p>`}`,
     fresh: () => `<h2>確定要重新開始？</h2><div class="eff"><span><b>警告：刪除後無法復原。</b>${esc(V.v.name)}的城鎮、部隊、研究和 ${V.goal.flags} 面王旗都會消失，並從第 1 天重來。</span></div><button class="go alt" data-do="setup">取消，繼續玩</button><p style="margin:14px 0 0"><button class="go" data-do="wipe">刪除並重新開始</button></p>`,
     full: () => `<h2>全螢幕</h2><p class="sub">iPhone 不開放網頁自己變成全螢幕。把遊戲加到主畫面，從圖示打開就沒有網址列。</p><ol class="steps"><li>用 Safari 打開這個遊戲的網址</li><li>按「分享」，選「加入主畫面」</li><li>「以網頁 App 打開」保持開啟，再按「加入」</li></ol><p class="sub">要離開時，像一般 App 一樣往上滑就好。從圖示打開可能讀不到這裡的進度，建議一開始就從圖示玩。</p>`,
-    setup: () => `<h2>設定</h2>${[['how', '遊戲說明', '六個時代的故事，怎麼蓋城鎮和出兵'], ['win', '獲勝條件', '怎樣才算贏'], ['tips', '通關攻略', '怎麼玩比較容易過關']].map(([k, t, s]) => `<button class="row" data-do="help:${k}"><span><b>${t}</b><br><span class="st">${s}</span></span><span class="n st">查看</span></button>`).join('')}<div class="row"><span><b>音樂與音效</b></span><div class="seg" style="margin:0;width:130px"><button class="${Music.on ? 'on' : ''}" ${Music.on ? '' : 'data-do="music"'}>開</button><button class="${Music.on ? '' : 'on'}" ${Music.on ? 'data-do="music"' : ''}>關</button></div></div>${acct ? `<button class="row" data-do="acct"><span><b>雲端存檔</b><br><span class="st">${acct.name ? skyState() : '還沒登入，進度只在這台裝置'}</span></span><span class="n st">${acct.name ? esc(acct.name) : '登入'}</span></button>` : ''}${online ? '' : `<button class="row" data-do="backup"><span><b>備份進度</b><br><span class="st">複製一串碼，換手機或進度不見時貼回來</span></span><span class="n st">打開</span></button>`}<div class="row"><span><b>${online ? '帳號' : '重新開始'}</b><br><span class="st">${online ? '登出後可以換帳號' : '刪除目前的村莊，從第 1 天重來'}</span></span><button class="link" data-do="${online ? 'logout' : 'fresh'}">${online ? '登出' : '重新開始'}</button></div>`,
+    setup: () => `<h2>設定</h2>${[['how', '遊戲說明', '六個時代的故事，怎麼蓋城鎮和出兵'], ['win', '獲勝條件', '怎樣才算贏'], ['tips', '通關攻略', '怎麼玩比較容易過關']].map(([k, t, s]) => `<button class="row" data-do="help:${k}"><span><b>${t}</b><br><span class="st">${s}</span></span><span class="n st">查看</span></button>`).join('')}<div class="row"><span><b>音樂與音效</b></span><div class="seg" style="margin:0;width:130px"><button class="${Music.on ? 'on' : ''}" ${Music.on ? '' : 'data-do="music"'}>開</button><button class="${Music.on ? '' : 'on'}" ${Music.on ? 'data-do="music"' : ''}>關</button></div></div>${acct ? `<button class="row" data-do="acct"><span><b>雲端存檔</b><br><span class="st">${acct.name ? skyState() : '還沒登入，進度只在這台裝置'}</span></span><span class="n st">${acct.name ? esc(acct.name) : '登入'}</span></button>` : ''}<div class="row"><span><b>${online ? '帳號' : '重新開始'}</b><br><span class="st">${online ? '登出後可以換帳號' : '刪除目前的村莊，從第 1 天重來'}</span></span><button class="link" data-do="${online ? 'logout' : 'fresh'}">${online ? '登出' : '重新開始'}</button></div>`,
     /** 說明文字的數字都從規則讀，改數值時不會對不上 */
     help() {
       const T = E.THRONE, B = bName, list = a => `<ul class="tip">${a.map(x => `<li>${x}</li>`).join('')}</ul>`, [mid, late] = [E.openDay(1), E.openDay(0)];
@@ -702,12 +690,7 @@
       if (!ok || fork) return; if (!W) return startForm(); if (panel && panel.t === 'acct') { toast(how === 'join' ? '帳號建好了，進度會自動保存' : '登入成功'); await DO.pushNow(); }
     },
     async takeSave(which) { const f = fork; if (!f) return; fork = null; if (which === 'cloud') { acct.saw(f.at, f.w.saved || f.w.now); adopt(f.w); toast('已換成雲端的進度'); return; } acct.saw(f.at, 0); if (!W) play(saved); show(null); await DO.pushNow(); },
-    paste: () => pasteForm(), unpaste: () => startForm(), backup() { show({ t: 'backup' }); ready(); },
-    copyCode() { // 要在按下的當下就寫入剪貼簿，手機才允許
-      const old = () => { const a = document.createElement('textarea'); a.value = code; a.readOnly = true; a.style.cssText = 'position:fixed;opacity:0;font-size:16px'; document.body.append(a); a.select(); a.setSelectionRange(0, code.length); let ok = false; try { ok = document.execCommand('copy'); } catch { /* 下面會說明 */ } a.remove(); return ok; }, done = ok => toast(ok ? '已複製，請貼到備忘錄' : '這裡不能複製，請改用瀏覽器打開');
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(() => done(true), () => done(old())); else done(old());
-    },
-    async readCode() { try { back = await unpack($('bk').value); drawPanel(true); } catch (m) { toast(typeof m === 'string' ? m : '讀取失敗，請再試一次'); } }, dropCode() { back = null; drawPanel(true); }, useCode() { const w = back; back = null; if (w) restore(w); },
+    unpaste: () => startForm(),
     cut() { show({ t: 'report', box: 'rank', by: 'cut' }); }, calmdown() { $('siren').hidden = true; }, flee() { $('siren').hidden = true; DO.open('center'); $('body').querySelector('[data-do="fly"]')?.scrollIntoView({ block: 'center' }); },
     async send() { document.activeElement?.blur(); if (await send({ type: 'send', to: target, kind, units: picked(), sure: panel && panel.sure === target ? 1 : 0 })) show(null); },
     quest() {
@@ -760,26 +743,26 @@
   const world = (sx, sy) => { const c = cam[scene]; return [(sx - cv.w / 2) / c.z + c.x, (sy - cv.h / 2) / c.z + c.y]; };
 
   const ptr = new Map(); let moved = 0, pinch = 0, hold = null, from = null, longT = 0, lifted = false;
-  const LONG = 450;
-  const onGhost = (x, y) => { const [a, b] = untp(...world(x, y)), s = E.BUILD[place.k].s; return a > place.x - .6 && b > place.y - .6 && a < place.x + s + .6 && b < place.y + s + .6; };
+  const LONG = 450, TALL = { 1: 26, 2: 38, 3: 54 }, SLIP = 14; // TALL：建築畫面上的高度；SLIP：長按時手指晃動在這以內仍算按住
+  const onGhost = (x, y) => { const [a, b] = untp(...world(x, y)), s = E.BUILD[place.k].s; p = tp(place.x + s / 2, place.y + s / 2), [wx, wy] = world(x, y); return a > place.x - .6 && b > place.y - .6 && a < place.x + s + .6 && b < place.y + s + .6 || Math.abs(wx - p[0]) < s * 16 && wy < p[1] && wy > p[1] - TALL[s] - 8; }; // 抓屋頂也算抓到
   /** 抓住虛影：記下手指與建築中心的距離，拖的時候不會跳 */
   const grab = (x, y) => { const [a, b] = untp(...world(x, y)), h = E.BUILD[place.k].s / 2; return [a - place.x - h, b - place.y - h]; };
   /** 壓住建築夠久就拿起來，同一根手指可以接著拖 */
   function lift(x, y) { const t = V && scene === 'town' && !place && hit(...world(x, y)); if (!t || !E.BUILD[t.k] || t.k === 'center') return; startMove(t.i); lifted = true; hold = grab(x, y); }
   cv.addEventListener('contextmenu', e => e.preventDefault());
-  cv.addEventListener('pointerdown', e => { document.activeElement?.blur(); cv.setPointerCapture(e.pointerId); ptr.set(e.pointerId, [e.clientX, e.clientY]); clearTimeout(longT); if (ptr.size === 1) { const x = e.clientX, y = e.clientY; moved = 0; lifted = false; from = [x, y]; hold = place && onGhost(x, y) ? grab(x, y) : null; longT = setTimeout(() => lift(x, y), LONG); } pinch = 0; });
+  cv.addEventListener('pointerdown', e => { document.activeElement?.blur(); cv.setPointerCapture(e.pointerId); if (e.isPrimary) ptr.clear(); /* 上一根手指的結束可能沒收到，留著會被當成雙指縮放 */ ptr.set(e.pointerId, [e.clientX, e.clientY]); clearTimeout(longT); if (ptr.size === 1) { const x = e.clientX, y = e.clientY; moved = 0; lifted = false; from = [x, y]; hold = place && onGhost(x, y) ? grab(x, y) : null; longT = setTimeout(() => lift(x, y), LONG); } pinch = 0; });
   cv.addEventListener('pointermove', e => {
     const o = ptr.get(e.pointerId); if (!o) return; const c = cam[scene], n = [e.clientX, e.clientY];
-    if (ptr.size === 1) { moved = Math.max(moved, Math.hypot(n[0] - from[0], n[1] - from[1])); if (moved > 7) clearTimeout(longT); if (moved > 7 && hold && place) { const [a, b] = untp(...world(n[0], n[1])); movePlace(a - hold[0], b - hold[1]); } else if (moved > 7) { c.x -= (n[0] - o[0]) / c.z; c.y -= (n[1] - o[1]) / c.z; bound(); } } ptr.set(e.pointerId, n);
+    if (ptr.size === 1) { moved = Math.max(moved, Math.hypot(n[0] - from[0], n[1] - from[1])); if (moved > SLIP) clearTimeout(longT); if (moved > 7 && hold && place) { const [a, b] = untp(...world(n[0], n[1])); movePlace(a - hold[0], b - hold[1]); } else if (moved > 7) { c.x -= (n[0] - o[0]) / c.z; c.y -= (n[1] - o[1]) / c.z; bound(); } } ptr.set(e.pointerId, n);
     if (ptr.size === 2) { const [a, b] = [...ptr.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) zoomAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, d / pinch); pinch = d; moved = 99; }
   });
   const up = e => { const had = ptr.delete(e.pointerId); clearTimeout(longT); if (had && e.type === 'pointerup' && !ptr.size && moved <= 7 && !lifted && V) tap(e.clientX, e.clientY); pinch = 0; };
-  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('lostpointercapture', e => ptr.delete(e.pointerId)); cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   cv.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * .0015)); }, { passive: false });
   /** 點到的東西：建築看外形、樹石看附近，前面的優先 */
   function hit(x, y) {
     const v = V.v, [tx, ty] = untp(x, y), ix = Math.floor(tx), iy = Math.floor(ty), c = [];
-    for (const b of v.b) { const s = E.BUILD[b.k].s, m = E.mid(b), p = tp(m.x, m.y), h = { 1: 26, 2: 38, 3: 54 }[s], flatb = b.w || E.soft(b.k); if (ix >= b.x && iy >= b.y && ix < b.x + s && iy < b.y + s || !flatb && Math.abs(x - p[0]) < s * 13 && y < p[1] && y > p[1] - h) c.push([m.x + m.y, b]); }
+    for (const b of v.b) { const s = E.BUILD[b.k].s, m = E.mid(b), p = tp(m.x, m.y), h = TALL[s], flatb = E.soft(b.k); if (ix >= b.x && iy >= b.y && ix < b.x + s && iy < b.y + s || !flatb && Math.abs(x - p[0]) < s * 13 && y < p[1] && y > p[1] - h) c.push([m.x + m.y, b]); }
     for (const n of v.n) { const p = tp(n.x + .5, n.y + .5); if (Math.abs(x - p[0]) < 12 && y < p[1] + 8 && y > p[1] - (n.k === 'tree' ? 34 : 18)) c.push([n.x + n.y + 1, n]); }
     return c.length ? c.sort((a, b) => b[0] - a[0])[0][1] : null;
   }
